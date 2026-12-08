@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Feiertagsplaner</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0 auto; max-width: 40rem; padding: 0 12px 6rem; background: #fff; color: #222; }
+  h1 { font-size: 1.4rem; }
+  nav { display: flex; gap: 8px; position: sticky; top: 0; background: #fff; padding: 8px 0; }
+  button { font: inherit; padding: 10px 14px; border: 1px solid #0072B2; border-radius: 8px; background: #fff; color: #0072B2; }
+  button.aktiv { background: #0072B2; color: #fff; }
+  nav button { flex: 1; }
+  input[type=text], select { font: inherit; width: 100%; box-sizing: border-box; padding: 8px; margin-top: 4px; border: 1px solid #bbb; border-radius: 6px; }
+  label { display: block; margin-top: 8px; }
+  section.tag { border: 1px solid #ddd; border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+  section.tag h2 { font-size: 1.05rem; margin: 0; }
+  .haken { display: flex; gap: 16px; }
+  .leer { color: #777; }
+  #speichern { position: fixed; bottom: 12px; left: 12px; right: 12px; max-width: 40rem; margin: auto; background: #0072B2; color: #fff; }
+  #hinweis { background: #FFF3D6; padding: 8px 12px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<h1>Feiertagsplaner 2026/27</h1>
+<p id="hinweis" hidden></p>
+<nav>
+  <button id="tabEintragen" class="aktiv">Eintragen</button>
+  <button id="tabUebersicht">Übersicht</button>
+</nav>
+
+<main id="eintragen">
+  <label>Wer bist du?<select id="person"></select></label>
+  <label>Dein Name<input type="text" id="name" maxlength="40"></label>
+  <label>Freund oder Freundin (Vorname)<input type="text" id="anhang" maxlength="40"></label>
+  <div id="tage"></div>
+  <datalist id="orte"></datalist>
+  <button id="speichern">Speichern</button>
+</main>
+
+<main id="uebersicht" hidden></main>
+
+<script type="module">
+// ---- HIER die Firebase-Konfiguration einsetzen (leer = Testmodus, nur dieses Gerät) ----
+const firebaseConfig = {
+  apiKey: "AIzaSyBgIaC-8AaoHDN-X_DGi7kRVJ4MmpiEMFg",
+  authDomain: "besinnlichkeit-52835.firebaseapp.com",
+  projectId: "besinnlichkeit-52835",
+  appId: "1:601411650981:web:c32a71b67add0cc4ab144c"
+};
+// --------------------------------------------------------------------------------------
+
+const START = "2026-12-20", ENDE = "2027-01-09";
+const $ = id => document.getElementById(id);
+
+const tage = [];
+for (let d = new Date(START + "T12:00:00Z"); d <= new Date(ENDE + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + 1)) {
+  tage.push(d.toISOString().slice(0, 10));
+}
+const datumText = iso => new Date(iso + "T12:00:00Z").toLocaleDateString("de-DE",
+  { weekday: "long", day: "numeric", month: "long" });
+
+let personen = {};   // id -> {name, anhang, tage}
+let essen = {};      // datum -> {text}
+let speicher;
+
+function hinweis(text) { $("hinweis").textContent = text; $("hinweis").hidden = !text; }
+
+async function verbinden() {
+  if (!firebaseConfig.projectId) {
+    hinweis("Testmodus: Einträge bleiben nur auf diesem Gerät.");
+    const daten = JSON.parse(localStorage.getItem("feiertage") || '{"personen":{},"essen":{}}');
+    personen = daten.personen; essen = daten.essen;
+    return async (art, id, wert) => {
+      (art === "personen" ? personen : essen)[id] = wert;
+      localStorage.setItem("feiertage", JSON.stringify({ personen, essen }));
+      aktualisieren();
+    };
+  }
+  const code = location.hash.slice(1);
+  if (code.length < 20) throw new Error("Link unvollständig. Bitte den ganzen Familien-Link öffnen.");
+  const basis = "https://www.gstatic.com/firebasejs/10.12.2/";
+  const { initializeApp } = await import(basis + "firebase-app.js");
+  const fs = await import(basis + "firebase-firestore.js");
+  const db = fs.getFirestore(initializeApp(firebaseConfig));
+  const fehler = e => hinweis("Keine Verbindung zur Datenbank: " + e.code);
+  fs.onSnapshot(fs.collection(db, "familien", code, "personen"), s => {
+    personen = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); aktualisieren();
+  }, fehler);
+  fs.onSnapshot(fs.collection(db, "familien", code, "essen"), s => {
+    essen = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); aktualisieren();
+  }, fehler);
+  return (art, id, wert) => fs.setDoc(fs.doc(db, "familien", code, art, id), wert);
+}
+
+function el(tag, text, klasse) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (klasse) e.className = klasse;
+  return e;
+}
+
+function formularBauen() {
+  for (const t of tage) {
+    const s = el("section", "", "tag");
+    s.dataset.datum = t;
+    s.innerHTML = '<h2></h2>' +
+      '<label>Wo?<input type="text" class="ort" list="orte" maxlength="60"></label>' +
+      '<div class="haken"><label><input type="checkbox" class="ich"> Ich esse mit</label>' +
+      '<label><input type="checkbox" class="plus"> Anhang isst mit</label></div>' +
+      '<label>Essenswunsch<input type="text" class="wunsch" maxlength="100"></label>' +
+      '<label>Sonstiges<input type="text" class="sonstiges" maxlength="200"></label>';
+    s.querySelector("h2").textContent = datumText(t);
+    $("tage").append(s);
+  }
+}
+
+function formularFuellen() {
+  const p = personen[$("person").value] || { name: "", anhang: "", tage: {} };
+  $("name").value = p.name;
+  $("anhang").value = p.anhang;
+  for (const s of document.querySelectorAll("section[data-datum]")) {
+    const e = p.tage[s.dataset.datum] || {};
+    s.querySelector(".ort").value = e.ort || "";
+    s.querySelector(".ich").checked = !!e.ich;
+    s.querySelector(".plus").checked = !!e.plus;
+    s.querySelector(".wunsch").value = e.wunsch || "";
+    s.querySelector(".sonstiges").value = e.sonstiges || "";
+  }
+}
+
+function aktualisieren() {
+  const wahl = $("person").value;
+  $("person").replaceChildren(new Option("Neu eintragen", ""),
+    ...Object.entries(personen).sort((a, b) => a[1].name.localeCompare(b[1].name, "de"))
+      .map(([id, p]) => new Option(p.name, id)));
+  $("person").value = wahl;
+  const orte = new Set(Object.values(personen).flatMap(p => Object.values(p.tage).map(e => e.ort)).filter(Boolean));
+  $("orte").replaceChildren(...[...orte].sort().map(o => new Option(o)));
+  // Nicht neu zeichnen, solange jemand das Essensfeld bearbeitet
+  if (!$("uebersicht").contains(document.activeElement)) uebersichtBauen();
+}
+
+function uebersichtBauen() {
+  $("uebersicht").replaceChildren(...tage.map(t => {
+    const s = el("section", "", "tag");
+    s.append(el("h2", datumText(t)));
+    let esser = 0;
+    const liste = el("ul");
+    for (const p of Object.values(personen)) {
+      const e = p.tage[t];
+      if (!e) continue;
+      esser += (e.ich ? 1 : 0) + (e.plus ? 1 : 0);
+      const wer = p.name + (e.plus && p.anhang ? " + " + p.anhang : e.plus ? " + Anhang" : "");
+      liste.append(el("li", wer + (e.ort ? " · " + e.ort : "") + (e.wunsch ? " · Wunsch: " + e.wunsch : "") + (e.sonstiges ? " · Sonstiges: " + e.sonstiges : "")));
+    }
+    s.append(liste.children.length ? liste : el("p", "Noch keine Einträge", "leer"));
+    s.append(el("div", "Mitesser: " + esser));
+    const label = el("label", "Das gibt es");
+    const feld = el("input");
+    feld.type = "text"; feld.maxLength = 200; feld.value = essen[t]?.text || "";
+    feld.addEventListener("change", () => sichern("essen", t, { text: feld.value.trim() }));
+    label.append(feld);
+    s.append(label);
+    return s;
+  }));
+}
+
+async function sichern(art, id, wert) {
+  try { await speicher(art, id, wert); return true; }
+  catch (e) { alert("Speichern fehlgeschlagen: " + e.message); return false; }
+}
+
+$("person").addEventListener("change", formularFuellen);
+
+$("speichern").addEventListener("click", async () => {
+  const name = $("name").value.trim();
+  if (!name) { alert("Bitte erst deinen Namen eintragen."); $("name").focus(); return; }
+  const eintraege = {};
+  for (const s of document.querySelectorAll("section[data-datum]")) {
+    const e = {
+      ort: s.querySelector(".ort").value.trim(),
+      ich: s.querySelector(".ich").checked,
+      plus: s.querySelector(".plus").checked,
+      wunsch: s.querySelector(".wunsch").value.trim(),
+      sonstiges: s.querySelector(".sonstiges").value.trim()
+    };
+    if (e.ort || e.ich || e.plus || e.wunsch || e.sonstiges) eintraege[s.dataset.datum] = e;
+  }
+  const id = $("person").value || Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const wert = { name, anhang: $("anhang").value.trim(), tage: eintraege };
+  $("speichern").textContent = "Speichere …";
+  const ok = await sichern("personen", id, wert);
+  if (ok) { personen[id] = wert; aktualisieren(); $("person").value = id; }
+  $("speichern").textContent = ok ? "Gespeichert ✓" : "Speichern";
+  setTimeout(() => $("speichern").textContent = "Speichern", 2000);
+});
+
+function zeigen(ansicht) {
+  for (const a of ["eintragen", "uebersicht"]) $(a).hidden = a !== ansicht;
+  $("tabEintragen").classList.toggle("aktiv", ansicht === "eintragen");
+  $("tabUebersicht").classList.toggle("aktiv", ansicht === "uebersicht");
+  if (ansicht === "uebersicht") uebersichtBauen();
+  scrollTo(0, 0);
+}
+$("tabEintragen").addEventListener("click", () => zeigen("eintragen"));
+$("tabUebersicht").addEventListener("click", () => zeigen("uebersicht"));
+
+formularBauen();
+try {
+  speicher = await verbinden();
+  aktualisieren();
+} catch (e) {
+  hinweis(e.message);
+  $("speichern").disabled = true;
+}
+</script>
+</body>
+</html>
