@@ -5,7 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<title>Feiertagsplaner</title>
+<title>Besinnlichkeit</title>
+<meta name="apple-mobile-web-app-title" content="Besinnlichkeit">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="apple-touch-icon.png">
 <style>
   body { font: 16px/1.4 system-ui, sans-serif; margin: 0 auto; max-width: 40rem; padding: 0 12px 6rem; background: #fff; color: #222; }
   h1 { font-size: 1.4rem; }
@@ -24,6 +27,7 @@
 </style>
 </head>
 <body>
+<img src="besinnlichkeit.jpg" alt="Prost auf die Besinnlichkeit" style="width:100%;height:auto;border-radius:10px;margin-top:12px">
 <h1>Feiertagsplaner 2026/27</h1>
 <p id="hinweis" hidden></p>
 <nav>
@@ -158,12 +162,6 @@ function uebersichtBauen() {
     }
     s.append(liste.children.length ? liste : el("p", "Noch keine Einträge", "leer"));
     s.append(el("div", "Mitesser: " + esser));
-    const label = el("label", "Das gibt es");
-    const feld = el("input");
-    feld.type = "text"; feld.maxLength = 200; feld.value = essen[t]?.text || "";
-    feld.addEventListener("change", () => sichern("essen", t, { text: feld.value.trim() }));
-    label.append(feld);
-    s.append(label);
     return s;
   }));
 }
